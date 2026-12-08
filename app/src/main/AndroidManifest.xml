@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
- <queries><package android:name="com.google.ar.lens"/><package android:name="com.google.android.googlequicksearchbox"/></queries>
+ <queries><package android:name="com.google.ar.lens"/><package android:name="com.google.android.googlequicksearchbox"/><!-- 제미나이 앱 설치 여부(resolveActivity) 확인용 --><package android:name="com.google.android.apps.bard"/></queries>
  <application android:label="CircleLens" android:icon="@drawable/ic_lens" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
  <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
  <!-- 어시스턴트(홈 버튼 길게 누르기) 전용. android:taskAffinity="" + singleInstance 로

@@ -488,13 +488,21 @@ public class CaptureService extends AccessibilityService {
     }
 
     /*
-     * ── 구글 검색어 입력 ────────────────────────────────────────────────────
+     * ── 검색어·질문 입력 ────────────────────────────────────────────────────
      * 선택 화면 위에 포커스를 받는 오버레이 창을 하나 더 띄워 EditText에 키보드를 올린다.
-     * 검색어를 넣고 Enter/검색을 누르면 google.com 검색 결과로 넘어가고 오버레이는 닫힌다.
+     *   · Google 검색: Enter/검색을 누르면 google.com 검색 결과로 넘어가고 오버레이는 닫힌다.
+     *   · Gemini 질문(v0.4.1): Enter/보내기를 누르면 입력한 질문 그대로 제미나이로 보낸다.
      */
-    void openSearchInput() {
+    void openSearchInput() { openInputPanel(false); }
+
+    /** 대기 화면 2줄 [✨ Gemini에게 물어보기…] — 질문 입력 패널을 연다. */
+    void openGeminiInput() { openInputPanel(true); }
+
+    void openInputPanel(boolean gemini) {
         if (wm == null) return;
         removeSearchInput();
+        // gem=true면 제미나이 질문 모드(힌트·보내기 버튼·SEND 아이엠이 액션).
+        final boolean gem = gemini;
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0x88000000);
@@ -510,25 +518,43 @@ public class CaptureService extends AccessibilityService {
         card.setPadding(dp(16), dp(4), dp(6), dp(4));
 
         TextView g = new TextView(this);
-        g.setText("G");
-        g.setTextSize(20);
+        g.setText(gem ? "✨" : "G");
+        g.setTextSize(gem ? 18 : 20);
         g.setTypeface(Typeface.DEFAULT_BOLD);
         g.setTextColor(0xFF4285F4);
         card.addView(g, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         EditText et = new EditText(this);
-        et.setHint("Google 검색");
+        et.setHint(gem ? "Gemini에게 질문 입력…" : "Google 검색");
         et.setHintTextColor(0xFF5F6368);
         et.setTextColor(0xFF1F1F1F);
         et.setTextSize(17);
         et.setSingleLine(true);
         et.setBackground(null);
         et.setInputType(InputType.TYPE_CLASS_TEXT);
-        et.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        et.setImeOptions(gem ? EditorInfo.IME_ACTION_SEND : EditorInfo.IME_ACTION_SEARCH);
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, dp(52), 1f);
         elp.leftMargin = dp(10);
         card.addView(et, elp);
+
+        if (gem) {
+            // [보내기] — 키보드의 전송 키와 같은 동작.
+            TextView send = new TextView(this);
+            send.setText("보내기");
+            send.setTextSize(15);
+            send.setTypeface(Typeface.DEFAULT_BOLD);
+            send.setTextColor(0xFF1F1F1F);
+            send.setGravity(Gravity.CENTER);
+            android.graphics.drawable.GradientDrawable sbg = new android.graphics.drawable.GradientDrawable();
+            sbg.setColor(0xFFC5DBFF);
+            sbg.setCornerRadius(dp(20));
+            send.setBackground(sbg);
+            send.setOnClickListener(v -> runGemini(et.getText().toString()));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(76), dp(42));
+            slp.leftMargin = dp(6);
+            card.addView(send, slp);
+        }
 
         TextView closeBtn = new TextView(this);
         closeBtn.setText("✕");
@@ -536,7 +562,7 @@ public class CaptureService extends AccessibilityService {
         closeBtn.setTextColor(0xFF5F6368);
         closeBtn.setGravity(Gravity.CENTER);
         closeBtn.setOnClickListener(v -> removeSearchInput());
-        card.addView(closeBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        card.addView(closeBtn, new LinearLayout.LayoutParams(dp(44), dp(48)));
 
         // 키보드가 화면 아래를 가려도 입력창이 보이도록 화면 위쪽에 둔다.
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
@@ -566,8 +592,10 @@ public class CaptureService extends AccessibilityService {
         et.setOnEditorActionListener((v, actionId, event) -> {
             boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
                     && event.getAction() == KeyEvent.ACTION_DOWN;
-            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE || enter) {
-                runSearch(et.getText().toString());
+            int wanted = gem ? EditorInfo.IME_ACTION_SEND : EditorInfo.IME_ACTION_SEARCH;
+            if (actionId == wanted || actionId == EditorInfo.IME_ACTION_DONE || enter) {
+                if (gem) runGemini(et.getText().toString());
+                else runSearch(et.getText().toString());
                 return true;
             }
             return false;
@@ -619,6 +647,57 @@ public class CaptureService extends AccessibilityService {
         close();
     }
 
+    /**
+     * v0.4.1: 입력한 질문을 그대로 Gemini로 보낸다.
+     *   1순위 — 공식 Gemini 앱(com.google.android.apps.bard)이 있으면 ACTION_SEND로 질문을 넘긴다.
+     *   2순위 — 앱이 없거나 실패하면 클립보드에 복사하고 gemini.google.com/app을 열어 붙여넣게 한다.
+     */
+    void runGemini(String raw) {
+        String q = raw == null ? "" : raw.trim();
+        if (q.isEmpty()) { msg("질문을 입력하세요"); return; }
+        if (launchGemini(q)) return;
+
+        boolean copied = false;
+        try {
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Gemini 질문", q));
+                copied = true;
+            }
+        } catch (Exception ignored) {}
+        if (copied) msg("질문을 복사했습니다. Gemini에 붙여넣어 주세요");
+
+        removeSearchInput();
+        boolean opened = false;
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://gemini.google.com/app"));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            opened = true;
+        } catch (Exception ignored) {}
+        if (!opened) { msg("Gemini를 열 앱이 없습니다"); return; }
+        close();
+    }
+
+    /** Gemini 앱에 질문을 넘겼으면 true, 앱이 없거나 실행에 실패했으면 false(폴백으로 넘어간다). */
+    boolean launchGemini(String q) {
+        final String pkg = "com.google.android.apps.bard";
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_TEXT, q);
+            i.setPackage(pkg);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (i.resolveActivity(getPackageManager()) == null) return false;
+            removeSearchInput();
+            startActivity(i);
+            close();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     class Selection extends View {
         final Paint paint = new Paint(3);
         final Path path = new Path();
@@ -627,7 +706,8 @@ public class CaptureService extends AccessibilityService {
         float sx, sy, startX, startY;
         final RectF cancel = new RectF(), search = new RectF(), copy = new RectF(), translate = new RectF();
         // v0.4.0: 대기 화면 하단 바 / 번역 결과 하단 바 / 번역 중 취소
-        final RectF gSearch = new RectF(), gTranslate = new RectF(), gClose = new RectF();
+        // v0.4.1: 대기 화면 2줄째 제미나이 질문 입력 바
+        final RectF gSearch = new RectF(), gTranslate = new RectF(), gClose = new RectF(), gGemini = new RectF();
         final RectF tToggle = new RectF(), tClose = new RectF(), tCancel = new RectF();
         final boolean autoSearch = isAutoSearch();
 
@@ -723,15 +803,36 @@ public class CaptureService extends AccessibilityService {
             return autoSearch ? "영역을 그리면 바로 Lens로 검색됩니다" : "검색할 영역을 그리세요";
         }
 
-        /** 대기 화면: [ G Google 검색… ] [ 🌐 전체 번역 ] [ ✕ ] */
+        /** 화면 아래 시스템 내비게이션 영역 높이(px). 이 영역을 비워 두고 바를 올린다. */
+        float navBottomInset() {
+            float inset = dp(48); // 내비 인셋을 못 읽어도 3버튼 내비 높이만큼은 비워 둔다.
+            try {
+                WindowInsets wi = getRootWindowInsets();
+                if (wi != null) {
+                    int b = wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                    if (b > inset) inset = b + dp(8);
+                }
+            } catch (Throwable ignored) {}
+            return inset;
+        }
+
+        /**
+         * 대기 화면 2줄:
+         *   1줄 [ G Google 검색… ] [ 🌐 전체 번역 ] [ ✕ ]
+         *   2줄 [ ✨ Gemini에게 물어보기… ]
+         * 두 줄 모두 내비게이션 바 위에 오도록 아래에서 위로 쌓는다.
+         */
         void layoutIdleBar() {
             float pad = dp(14), gap = dp(8), bh = dp(54);
-            float y = getHeight() - dp(112);
+            float bottom = getHeight() - navBottomInset();
+            float y2 = bottom - bh;            // 2줄(제미나이) 윗변
+            float y1 = y2 - dp(10) - bh;       // 1줄(구글 검색) 윗변
             float closeW = dp(50), transW = dp(110);
             float searchW = Math.max(dp(96), getWidth() - 2 * pad - closeW - transW - 2 * gap);
-            gSearch.set(pad, y, pad + searchW, y + bh);
-            gTranslate.set(gSearch.right + gap, y, gSearch.right + gap + transW, y + bh);
-            gClose.set(gTranslate.right + gap, y, gTranslate.right + gap + closeW, y + bh);
+            gSearch.set(pad, y1, pad + searchW, y1 + bh);
+            gTranslate.set(gSearch.right + gap, y1, gSearch.right + gap + transW, y1 + bh);
+            gClose.set(gTranslate.right + gap, y1, gTranslate.right + gap + closeW, y1 + bh);
+            gGemini.set(pad, y2, getWidth() - pad, y2 + bh);
         }
 
         void drawIdleBar(Canvas c) {
@@ -771,6 +872,24 @@ public class CaptureService extends AccessibilityService {
             paint.setColor(Color.WHITE);
             paint.setTextSize(dp(18));
             c.drawText("✕", gClose.centerX(), gClose.centerY() + dp(6), paint);
+
+            // 제미나이 질문 입력창 (2줄째)
+            float gr = gGemini.height() / 2f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFF17212E);
+            c.drawRoundRect(gGemini, gr, gr, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1));
+            paint.setColor(0xFF3C4A63);
+            c.drawRoundRect(gGemini, gr, gr, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTextAlign(Paint.Align.LEFT);
+            paint.setColor(0xFF8AB4F8);
+            paint.setTextSize(dp(18));
+            c.drawText("✨", gGemini.left + dp(18), gGemini.centerY() + dp(6), paint);
+            paint.setColor(0xFFD2E3FC);
+            paint.setTextSize(dp(16));
+            c.drawText("Gemini에게 물어보기…", gGemini.left + dp(46), gGemini.centerY() + dp(6), paint);
         }
 
         /** 수동 모드 선택 후: [취소] [복사] [번역] [검색] */
@@ -935,6 +1054,7 @@ public class CaptureService extends AccessibilityService {
                         if (gSearch.contains(x, y)) { openSearchInput(); return true; }
                         if (gTranslate.contains(x, y)) { startFullTranslate(); return true; }
                         if (gClose.contains(x, y)) { close(); return true; }
+                        if (gGemini.contains(x, y)) { openGeminiInput(); return true; }
                     } else {
                         if (cancel.contains(x, y)) { close(); return true; }
                         if (ocrFound && copy.contains(x, y)) { copyText(); return true; }
