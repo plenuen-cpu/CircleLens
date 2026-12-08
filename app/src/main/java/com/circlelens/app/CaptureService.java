@@ -14,9 +14,14 @@ import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.*;
 import androidx.core.content.FileProvider;
+import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions;
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions;
 import java.io.*;
 import java.util.*;
@@ -26,38 +31,71 @@ public class CaptureService extends AccessibilityService {
     static CaptureService instance;
     final Handler h = new Handler(Looper.getMainLooper());
     WindowManager wm;
-    View bubble, overlay;
+    View bubble, overlay, actionBar;
     Bitmap screenshot;
-    TextRecognizer recognizer;
+    /** 온디바이스 OCR 인식기. 한국어·일본어·중국어 세 모델을 동시에 돌리고 결과를 고른다. */
+    TextRecognizer recognizer, recognizerJa, recognizerZh;
     boolean busy = false, wantBubble = false;
     static final long TTL = 120000;
-    static final Pattern HANGUL = Pattern.compile("[\\uAC00-\\uD7A3\\u3131-\\u318E]");
+    /** 자동 검색 뒤에 뜨는 플로팅 액션 바가 스스로 사라지기까지의 시간. */
+    static final long ACTION_BAR_TTL = 25000;
+    /** 자동 검색 OCR 요청 번호. 값이 바뀌면 이전 요청의 결과는 버린다. */
+    int autoOcrSeq = 0;
+    final Pattern HANGUL = Pattern.compile("[\\uAC00-\\uD7A3\\u3131-\\u318E]");
+    final Pattern KANA = Pattern.compile("[\\u3040-\\u309F\\u30A0-\\u30FF]");
+    final Pattern HANZI = Pattern.compile("[\\u4E00-\\u9FFF]");
+    final Runnable actionBarTimeout = () -> removeActionBar();
+
+    /** OCR 결과 전달 콜백. 메인 스레드에서 호출된다. */
+    interface TextCallback { void onText(String text); }
 
     @Override
     protected void onServiceConnected() {
         instance = this;
         wm = getSystemService(WindowManager.class);
-        if (recognizer == null) {
-            try {
-                recognizer = TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build());
-            } catch (Exception ignored) {
-                recognizer = null;
-            }
-        }
+        if (recognizer == null) recognizer = makeRecognizer(0);
+        if (recognizerJa == null) recognizerJa = makeRecognizer(1);
+        if (recognizerZh == null) recognizerZh = makeRecognizer(2);
         clean(this, TTL);
     }
 
+    /** kind: 0=한국어, 1=일본어, 2=중국어 번들 모델. */
+    TextRecognizer makeRecognizer(int kind) {
+        try {
+            switch (kind) {
+                case 1: return TextRecognition.getClient(new JapaneseTextRecognizerOptions.Builder().build());
+                case 2: return TextRecognition.getClient(new ChineseTextRecognizerOptions.Builder().build());
+                default: return TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build());
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
-    @Override public void onInterrupt() { close(); }
+    @Override public void onInterrupt() {
+        autoOcrSeq++;
+        close();
+    }
 
     @Override
     public void onDestroy() {
         instance = null;
+        autoOcrSeq++;
+        removeActionBar();
         close();
         removeBubble();
         if (recognizer != null) {
             try { recognizer.close(); } catch (Exception ignored) {}
             recognizer = null;
+        }
+        if (recognizerJa != null) {
+            try { recognizerJa.close(); } catch (Exception ignored) {}
+            recognizerJa = null;
+        }
+        if (recognizerZh != null) {
+            try { recognizerZh.close(); } catch (Exception ignored) {}
+            recognizerZh = null;
         }
         super.onDestroy();
     }
@@ -106,9 +144,188 @@ public class CaptureService extends AccessibilityService {
         }
     }
 
+    /**
+     * 자동 검색(auto_search) 뒤에 뜨는 작은 플로팅 액션 바.
+     * Google Lens 화면 위에도 뜨도록 접근성 오버레이로 올린다.
+     */
+    void showActionBar(String text) {
+        if (wm == null) return;
+        removeActionBar();
+        final String content = text;
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(10), dp(8), dp(10), dp(8));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xE617212E);
+        bg.setCornerRadius(dp(26));
+        bar.setBackground(bg);
+
+        bar.addView(barButton("복사", false, v -> {
+            copyToClipboard(content);
+            removeActionBar();
+        }));
+        bar.addView(barButton("번역", false, v -> {
+            translateText(content);
+            removeActionBar();
+        }));
+        bar.addView(barButton("✕", true, v -> removeActionBar()));
+
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        p.y = dp(24);
+        try {
+            wm.addView(bar, p);
+            actionBar = bar;
+            h.removeCallbacks(actionBarTimeout);
+            h.postDelayed(actionBarTimeout, ACTION_BAR_TTL);
+        } catch (Exception e) {
+            actionBar = null;
+        }
+    }
+
+    TextView barButton(String label, boolean close, View.OnClickListener l) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextSize(15);
+        b.setTextColor(0xff17212e);
+        b.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xffc5dbff);
+        bg.setCornerRadius(dp(20));
+        b.setBackground(bg);
+        int hpad = close ? dp(14) : dp(20);
+        b.setPadding(hpad, dp(10), hpad, dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(4);
+        lp.rightMargin = dp(4);
+        b.setLayoutParams(lp);
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    void removeActionBar() {
+        h.removeCallbacks(actionBarTimeout);
+        if (actionBar != null) {
+            try { wm.removeView(actionBar); } catch (Exception ignored) {}
+            actionBar = null;
+        }
+    }
+
+    /** 전체 텍스트를 클립보드로 복사한다. 성공하면 true. */
+    boolean copyToClipboard(String text) {
+        if (text == null || text.isEmpty()) return false;
+        try {
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            cm.setPrimaryClip(ClipData.newPlainText("CircleLens", text));
+            msg("클립보드에 복사되었습니다");
+            return true;
+        } catch (Exception e) {
+            msg("클립보드 복사 실패");
+            return false;
+        }
+    }
+
+    /** 한글이 있으면 영어로, 없으면 한국어로 Google 번역을 연다. */
+    void translateText(String text) {
+        if (text == null || text.isEmpty()) return;
+        String tl = HANGUL.matcher(text).find() ? "en" : "ko";
+        Uri uri = Uri.parse("https://translate.google.com/?sl=auto&tl=" + tl + "&text=" + Uri.encode(text));
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, uri);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            msg("번역을 열 앱이 없습니다");
+        }
+    }
+
+    /** 자동 검색 OCR 결과. 요청 번호가 다르거나 서비스가 끝났으면 버린다. */
+    void onAutoOcr(int seq, String raw) {
+        if (seq != autoOcrSeq || instance != this) return;
+        String text = raw == null ? "" : raw.trim();
+        if (text.isEmpty()) return;  // 글자가 없으면 바를 띄우지 않는다.
+        showActionBar(text);
+    }
+
+    /**
+     * 한국어·일본어·중국어 모델을 동시에 돌려 가장 알맞은 텍스트를 고른다.
+     * 넘긴 bitmap은 이 메서드 안에서 복사본을 만들어 쓰므로, 호출 뒤 바로 recycle해도 된다.
+     */
+    void recognizeAll(Bitmap bitmap, TextCallback cb) {
+        final TextRecognizer[] rs = {recognizer, recognizerJa, recognizerZh};
+        final List<Task<Text>> tasks = new ArrayList<>();
+        final List<Integer> kinds = new ArrayList<>();
+        final List<Bitmap> owned = new ArrayList<>();
+        for (int i = 0; i < rs.length; i++) {
+            if (rs[i] == null) continue;
+            Bitmap input;
+            try {
+                input = bitmap.copy(Bitmap.Config.ARGB_8888, false);
+            } catch (Exception e) {
+                input = null;
+            }
+            if (input == null) input = bitmap;
+            else owned.add(input);
+            try {
+                tasks.add(rs[i].process(InputImage.fromBitmap(input, 0)));
+                kinds.add(i);
+            } catch (Exception ignored) {}
+        }
+        if (tasks.isEmpty()) {
+            cb.onText("");
+            return;
+        }
+        Tasks.whenAllComplete(tasks).addOnCompleteListener(done -> {
+            String[] results = {"", "", ""};
+            List<Task<?>> all = done.getResult();
+            for (int k = 0; k < all.size() && k < kinds.size(); k++) {
+                Task<?> t = all.get(k);
+                if (t == null || !t.isSuccessful()) continue;
+                Object r = t.getResult();
+                if (r instanceof Text) results[kinds.get(k)] = ((Text) r).getText();
+            }
+            for (Bitmap b : owned) {
+                try { b.recycle(); } catch (Exception ignored) {}
+            }
+            cb.onText(pickBest(results[0], results[1], results[2]));
+        });
+    }
+
+    /** 한글 > 가나 > 한자 순으로 해당 문자가 잡힌 결과를 쓰고, 그것도 없으면 가장 긴 결과를 쓴다. */
+    String pickBest(String ko, String ja, String zh) {
+        if (ko != null && HANGUL.matcher(ko).find()) return ko.trim();
+        if (ja != null && KANA.matcher(ja).find()) return ja.trim();
+        if (zh != null && HANZI.matcher(zh).find()) return zh.trim();
+        String best = "";
+        for (String s : new String[]{ko, ja, zh}) {
+            if (s == null) continue;
+            if (validChars(s) > validChars(best)) best = s;
+        }
+        return best.trim();
+    }
+
+    /** 공백을 뺀 문자 수. 영어·숫자만 있는 영역에서 결과를 고르는 기준. */
+    int validChars(String s) {
+        if (s == null) return 0;
+        int n = 0;
+        for (int i = 0; i < s.length(); i++) if (!Character.isWhitespace(s.charAt(i))) n++;
+        return n;
+    }
+
     void request(long delay) {
         if (busy) return;
         busy = true;
+        // 새로 캡처를 시작하면 이전 자동 검색의 결과 바와 대기 중인 OCR은 버린다.
+        autoOcrSeq++;
+        removeActionBar();
         removeBubble();
         clean(this, TTL);
         h.postDelayed(() -> {
@@ -149,6 +366,7 @@ public class CaptureService extends AccessibilityService {
     void fail(String s) { msg(s); close(); }
 
     void close() {
+        removeActionBar();
         if (overlay != null) {
             try { wm.removeView(overlay); } catch (Exception ignored) {}
             if (overlay instanceof Selection) ((Selection) overlay).release();
@@ -314,7 +532,10 @@ public class CaptureService extends AccessibilityService {
                         bounds.set(Math.min(bounds.left, x), Math.min(bounds.top, y), Math.max(bounds.right, x), Math.max(bounds.bottom, y));
                         ready = bounds.width() > dp(12) && bounds.height() > dp(12);
                         invalidate();
-                        if (ready) beginOcr();
+                        if (ready) {
+                            if (autoSearch) autoSubmit();
+                            else beginOcr();
+                        }
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
@@ -355,10 +576,28 @@ public class CaptureService extends AccessibilityService {
             }
         }
 
+        /**
+         * 자동 검색(auto_search) 경로: 손을 떼는 즉시 Lens로 보내고 선택 화면을 닫는다.
+         * 같은 영역의 복사본으로 OCR을 비동기로 돌려, 글자가 잡히면 플로팅 액션 바를 띄운다.
+         */
+        void autoSubmit() {
+            if (!makeCrop()) { msg("영역을 다시 선택하세요"); return; }
+            final int mySeq = ++autoOcrSeq;
+            if (recognizer != null || recognizerJa != null || recognizerZh != null) {
+                // recognizeAll이 복사본을 만들어 두므로, crop을 recycle하는 close() 뒤에도 안전하다.
+                recognizeAll(crop, text -> onAutoOcr(mySeq, text));
+            }
+            try {
+                share(crop);
+            } finally {
+                close();
+            }
+        }
+
         /** 선택이 끝나면 온디바이스 OCR을 비동기로 돌린다. */
         void beginOcr() {
             if (!makeCrop()) { msg("영역을 다시 선택하세요"); return; }
-            if (recognizer == null) {
+            if (recognizer == null && recognizerJa == null && recognizerZh == null) {
                 // 인식기를 못 만들면 예전 동작(자동 검색/검색 버튼)으로 그대로 간다.
                 ocrDone = true;
                 if (autoSearch) submit();
@@ -371,28 +610,7 @@ public class CaptureService extends AccessibilityService {
             recognized = "";
             final int mySeq = ++ocrSeq;
             invalidate();
-            Bitmap input = crop;
-            Bitmap ocrBitmap = null;
-            try {
-                ocrBitmap = crop.copy(Bitmap.Config.ARGB_8888, false);
-            } catch (Exception ignored) {}
-            if (ocrBitmap != null) input = ocrBitmap;
-            final Bitmap pending = ocrBitmap;
-            try {
-                InputImage image = InputImage.fromBitmap(input, 0);
-                recognizer.process(image)
-                        .addOnSuccessListener(t -> {
-                            if (pending != null) pending.recycle();
-                            onOcr(mySeq, t == null ? "" : t.getText());
-                        })
-                        .addOnFailureListener(e -> {
-                            if (pending != null) pending.recycle();
-                            onOcr(mySeq, "");
-                        });
-            } catch (Exception e) {
-                if (pending != null) pending.recycle();
-                onOcr(mySeq, "");
-            }
+            recognizeAll(crop, text -> onOcr(mySeq, text));
         }
 
         void onOcr(int seq, String raw) {
