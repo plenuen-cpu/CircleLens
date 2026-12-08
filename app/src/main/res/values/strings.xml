@@ -1,0 +1,1 @@
+<resources><string name="service_description">사용자가 버튼을 누를 때만 화면을 캡처하고, 선택한 영역을 Google Lens로 전달합니다. 화면 내용이나 입력을 상시 감시하지 않습니다.</string></resources>
