@@ -12,11 +12,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build
+      - name: Build release APK
+        env:
+          BUILD_TYPE: release
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: bash ci/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: CircleLens-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-
-
+          name: CircleLens-release
+          path: app/build/outputs/apk/release/app-release.apk
