@@ -41,7 +41,7 @@ if (hasReleaseKey && (releaseStorePassword == null || releaseKeyAlias == null ||
 android {
     namespace 'com.circlelens.app'
     compileSdk 35
-    defaultConfig { applicationId 'com.circlelens.app'; minSdk 30; targetSdk 34; versionCode 5; versionName '0.3.1' }
+    defaultConfig { applicationId 'com.circlelens.app'; minSdk 30; targetSdk 34; versionCode 6; versionName '0.3.2' }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     signingConfigs {
         if (hasReleaseKey) {

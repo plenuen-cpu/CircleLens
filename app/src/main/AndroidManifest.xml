@@ -2,7 +2,10 @@
  <queries><package android:name="com.google.ar.lens"/><package android:name="com.google.android.googlequicksearchbox"/></queries>
  <application android:label="CircleLens" android:icon="@drawable/ic_lens" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
  <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
- <activity android:name=".TriggerActivity" android:exported="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay"><intent-filter><action android:name="android.intent.action.ASSIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter></activity>
+ <!-- 어시스턴트(홈 버튼 길게 누르기) 전용. android:taskAffinity="" + singleInstance 로
+      MainActivity 와 다른 태스크에 격리해서, 호출될 때 메인/설정 화면이 앞으로 끌려 올라오지 않게 한다.
+      투명 테마 + 애니메이션 제거로 화면 전환 자체를 보이지 않게 하고, noHistory 로 흔적을 남기지 않는다. -->
+ <activity android:name=".TriggerActivity" android:exported="true" android:taskAffinity="" android:launchMode="singleInstance" android:noHistory="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"><intent-filter><action android:name="android.intent.action.ASSIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter></activity>
  <service android:name=".CaptureService" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="CircleLens 화면 검색"><intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter><meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility"/></service>
  <service android:name=".SearchTile" android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" android:icon="@drawable/ic_lens" android:label="CircleLens"><intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter></service>
  <provider android:name="androidx.core.content.FileProvider" android:authorities="com.circlelens.app.files" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths"/></provider>
