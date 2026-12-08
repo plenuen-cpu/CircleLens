@@ -1,5 +1,91 @@
 package com.circlelens.app;
-import android.app.*;import android.os.*;import android.content.*;import android.provider.Settings;import android.widget.*;import android.graphics.Color;
+
+import android.app.*;
+import android.os.*;
+import android.content.*;
+import android.provider.Settings;
+import android.widget.*;
+import android.graphics.Color;
+
 public class MainActivity extends Activity {
- @Override public void onCreate(Bundle b){super.onCreate(b); LinearLayout l=new LinearLayout(this);l.setOrientation(1);int p=(int)(24*getResources().getDisplayMetrics().density);l.setPadding(p,p,p,p);l.setBackgroundColor(0xff17191d);TextView t=new TextView(this);t.setText("CircleLens");t.setTextSize(32);t.setTextColor(Color.WHITE);l.addView(t);TextView d=new TextView(this);d.setText("화면에서 원하는 영역을 그려 Google Lens로 검색하세요.\n\n접근성 서비스는 버튼을 눌렀을 때만 화면을 캡처합니다. 선택 영역만 Google 앱에 전달하며, 앱 자체는 인터넷 권한이 없습니다. Google 검색 기록은 별도입니다.\n\n빠른 설정 편집에서 CircleLens 타일을 추가하세요. Android 13 이상에서 권한이 막히면 앱 정보에서 제한된 설정 허용을 확인하세요.");d.setTextSize(17);d.setTextColor(0xffdddddd);l.addView(d); Button a=new Button(this);a.setText("접근성 설정 열기");a.setOnClickListener(v->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));l.addView(a);Button c=new Button(this);c.setText("플로팅 검색 버튼 켜기 / 끄기");c.setOnClickListener(v->{CaptureService s=CaptureService.instance;if(s==null)Toast.makeText(this,"접근성 서비스를 먼저 켜세요",0).show();else s.toggleBubble();});l.addView(c);Button clean=new Button(this);clean.setText("임시 이미지 모두 삭제");clean.setOnClickListener(v->{CaptureService.clean(this,0);Toast.makeText(this,"정리 요청 완료",0).show();});l.addView(clean);setContentView(l);}
+    @Override
+    public void onCreate(Bundle b) {
+        super.onCreate(b);
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        int p = (int) (24 * getResources().getDisplayMetrics().density);
+        l.setPadding(p, p, p, p);
+        l.setBackgroundColor(0xff17191d);
+
+        TextView t = new TextView(this);
+        t.setText("CircleLens");
+        t.setTextSize(32);
+        t.setTextColor(Color.WHITE);
+        l.addView(t);
+
+        TextView d = new TextView(this);
+        d.setText("화면에서 원하는 영역을 그려 Google Lens로 검색하세요.\n\n"
+                + "접근성 서비스는 실행했을 때만 화면을 캡처합니다. 선택 영역만 Google 앱에 전달하며, 앱 자체는 인터넷 권한이 없습니다.\n\n"
+                + "• 빠른 실행: 기본 디지털 어시스턴트 앱을 CircleLens로 설정하면 어느 화면에서나 홈 버튼을 길게 눌러 바로 실행할 수 있습니다.\n"
+                + "• 빠른 설정 타일이나 플로팅 버튼으로도 실행할 수 있습니다.");
+        d.setTextSize(16);
+        d.setTextColor(0xffdddddd);
+        d.setPadding(0, p / 2, 0, p / 2);
+        l.addView(d);
+
+        Button a = new Button(this);
+        a.setText("1. 접근성 설정 열기");
+        a.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        l.addView(a);
+
+        Button assist = new Button(this);
+        assist.setText("2. 홈 버튼 길게 누르기 설정 (기본 어시스턴트)");
+        assist.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS));
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+                } catch (Exception e2) {
+                    Toast.makeText(this, "설정 > 애플리케이션 > 기본 앱에서 디지털 어시스턴트 앱을 변경하세요", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        l.addView(assist);
+
+        Button c = new Button(this);
+        c.setText("플로팅 검색 버튼 켜기 / 끄기");
+        c.setOnClickListener(v -> {
+            CaptureService s = CaptureService.instance;
+            if (s == null) Toast.makeText(this, "접근성 서비스를 먼저 켜세요", Toast.LENGTH_SHORT).show();
+            else s.toggleBubble();
+        });
+        l.addView(c);
+
+        SharedPreferences prefs = getSharedPreferences("prefs", MODE_PRIVATE);
+        Button autoBtn = new Button(this);
+        Runnable updateAutoLabel = () -> {
+            boolean on = prefs.getBoolean("auto_search", true);
+            autoBtn.setText("그린 후 자동 검색: " + (on ? "켜짐 (바로 검색)" : "꺼짐 (버튼 눌러 검색)"));
+        };
+        updateAutoLabel.run();
+        autoBtn.setOnClickListener(v -> {
+            boolean next = !prefs.getBoolean("auto_search", true);
+            prefs.edit().putBoolean("auto_search", next).apply();
+            updateAutoLabel.run();
+        });
+        l.addView(autoBtn);
+
+        Button clean = new Button(this);
+        clean.setText("임시 이미지 모두 삭제");
+        clean.setOnClickListener(v -> {
+            CaptureService.clean(this, 0);
+            Toast.makeText(this, "정리 요청 완료", Toast.LENGTH_SHORT).show();
+        });
+        l.addView(clean);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(l);
+        setContentView(sv);
+    }
 }
