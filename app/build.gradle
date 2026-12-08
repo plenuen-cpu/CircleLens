@@ -41,7 +41,7 @@ if (hasReleaseKey && (releaseStorePassword == null || releaseKeyAlias == null ||
 android {
     namespace 'com.circlelens.app'
     compileSdk 35
-    defaultConfig { applicationId 'com.circlelens.app'; minSdk 30; targetSdk 34; versionCode 3; versionName '0.2.1' }
+    defaultConfig { applicationId 'com.circlelens.app'; minSdk 30; targetSdk 34; versionCode 4; versionName '0.3.0' }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     signingConfigs {
         if (hasReleaseKey) {
@@ -60,4 +60,10 @@ android {
         }
     }
 }
-dependencies { implementation 'androidx.core:core:1.13.1' }
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    // ML Kit이 끌고 오는 kotlin-stdlib 버전이 섞여 중복 클래스가 생기는 것을 막는다.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    // 온디바이스 OCR (한국어·영문·숫자). ML Kit 번들 모델이라 API 키나 서버 호출이 없다.
+    implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
+}
