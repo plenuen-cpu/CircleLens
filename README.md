@@ -15,11 +15,11 @@ Android 11+ 개인용 화면 도구. 빠른 설정 타일·플로팅 버튼·홈
 
 JDK 17 / SDK 35 / Gradle 8.9. `gradle assembleRelease`(서명은 `../keystore/keystore.properties` 또는 CI 환경변수) 또는 `ci/build.sh`. GitHub Actions(`Build CircleLens APK`)가 `KEYSTORE_BASE64` 등 4개 Secret으로 Release 서명 APK를 만들어 Artifacts에 올립니다. APK 설치 후 접근성 설정에서 CircleLens를 켜고, 필요하면 Android 13+ 제한된 설정 허용을 켭니다. 빠른 설정 편집에서 타일 추가 또는 앱에서 플로팅 버튼 켜기.
 
-Universal APK 한 파일이며 ABI split/filter는 두지 않습니다(arm64-v8a, armeabi-v7a, x86, x86_64 포함). 번역 엔진 네이티브 라이브러리 때문에 **APK는 약 115MB**입니다(v0.3.2는 약 53MB). 번역 모델은 APK에 포함되지 않고 처음 번역할 때 언어쌍별로 내려받습니다.
+Universal APK 한 파일이며 ABI split/filter는 두지 않습니다(arm64-v8a, armeabi-v7a, x86, x86_64 포함). 번역 엔진의 네이티브 라이브러리(`libtranslate_jni.so`)가 ABI마다 들어가지만, APK 안에서 압축해(`extractNativeLibs=true`) **APK는 약 56MB**입니다(v0.3.2는 약 53MB. 압축을 풀면 약 116MB, 설치는 기기에서 풀립니다). 번역 모델은 APK에 포함되지 않고 처음 번역할 때 언어쌍별로 내려받습니다.
 
 ## 릴리스
 
-- `v0.4.0` — versionCode 7. 하단 플로팅 액션 바 제거, 선택 영역만 밝게 남긴 **화면 전체**를 Lens로 전달(크롭 확대 없음), 대기 화면 **[G Google 검색] · [🌐 전체 번역] · [✕]**. ML Kit `translate:17.0.3` 온디바이스 일괄 번역(언어별 모델 자동 다운로드, 원문 위 번역 오버레이, 원문/번역 토글). APK 약 115MB.
+- `v0.4.0` — versionCode 7. 하단 플로팅 액션 바 제거, 선택 영역만 밝게 남긴 **화면 전체**를 Lens로 전달(크롭 확대 없음), 대기 화면 **[G Google 검색] · [🌐 전체 번역] · [✕]**. ML Kit `translate:17.0.3` 온디바이스 일괄 번역(언어별 모델 자동 다운로드, 원문 위 번역 오버레이, 원문/번역 토글). APK 약 56MB(네이티브 라이브러리 압축).
 - `v0.3.2` — versionCode 6. 홈 버튼 길게 누르기(어시스턴트) 호출 시 CircleLens 메인/설정 화면이 앞으로 끌려 올라와 캡처되던 문제 수정(`TriggerActivity` 태스크 분리·투명 테마·비동기 캡처 350ms 지연 후 즉시 종료).
 - `v0.3.1` — Release 서명(`CN=CircleLens, O=Plenuen, C=KR`, SHA-256 `e949ac8c…`), versionCode 5. 자동 검색 시 즉시 Lens + 하단 플로팅 액션 바, 한국어·일본어·중국어 OCR 동시 인식. APK 약 53MB.
 - `v0.3.0` — versionCode 4. 온디바이스 한국어 OCR과 [취소] [복사] [번역] [검색] 버튼. APK 약 51MB.

@@ -59,6 +59,11 @@ android {
             if (hasReleaseKey) { signingConfig signingConfigs.release }
         }
     }
+    packaging {
+        // ML Kit OCR·번역 엔진의 네이티브 라이브러리를 APK 안에서 압축한다.
+        // Universal APK 한 파일은 그대로 두고, 설치는 기기에서 풀린다.
+        jniLibs { useLegacyPackaging = true }
+    }
 }
 dependencies {
     implementation 'androidx.core:core:1.13.1'
