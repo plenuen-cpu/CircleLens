@@ -1,0 +1,15 @@
+# --- Signing material: 절대 커밋 금지 ---
+*.jks
+*.keystore
+keystore.properties
+keystore-info.txt
+
+# --- Local / build output ---
+local.properties
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+*.iml
+.idea/

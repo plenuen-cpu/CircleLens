@@ -1,8 +1,63 @@
 plugins { id 'com.android.application' }
+
+// Release keystore values come from environment variables (CI) or from a local,
+// git-ignored properties file. No key material or password is committed here.
+def keystorePropsFile = rootProject.file('../keystore/keystore.properties')
+if (!keystorePropsFile.exists()) keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+def keystorePropsDir = null
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+    keystorePropsDir = keystorePropsFile.getParentFile()
+}
+
+def envValue = { String name ->
+    def v = System.getenv(name)
+    return (v == null || v.trim().isEmpty()) ? null : v.trim()
+}
+def propValue = { String name ->
+    def v = keystoreProps.getProperty(name)
+    return (v == null || v.trim().isEmpty()) ? null : v.trim()
+}
+
+def releaseStoreFile = envValue('CIRCLELENS_STORE_FILE')
+def hasReleaseKey = (releaseStoreFile != null)
+if (!hasReleaseKey) {
+    def fileProp = propValue('storeFile')
+    if (fileProp != null) {
+        releaseStoreFile = (keystorePropsDir != null && !new File(fileProp).isAbsolute())
+                ? new File(keystorePropsDir, fileProp).absolutePath
+                : fileProp
+        hasReleaseKey = true
+    }
+}
+def releaseStorePassword = envValue('CIRCLELENS_STORE_PASSWORD') ?: propValue('storePassword')
+def releaseKeyAlias = envValue('CIRCLELENS_KEY_ALIAS') ?: propValue('keyAlias')
+def releaseKeyPassword = envValue('CIRCLELENS_KEY_PASSWORD') ?: propValue('keyPassword')
+if (hasReleaseKey && (releaseStorePassword == null || releaseKeyAlias == null || releaseKeyPassword == null)) {
+    throw new GradleException('Release keystore 경로는 있으나 비밀번호/alias 값이 없습니다. CIRCLELENS_STORE_PASSWORD, CIRCLELENS_KEY_ALIAS, CIRCLELENS_KEY_PASSWORD를 설정하세요.')
+}
+
 android {
- namespace 'com.circlelens.app'
- compileSdk 35
- defaultConfig { applicationId 'com.circlelens.app'; minSdk 30; targetSdk 34; versionCode 2; versionName '0.2' }
- compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    namespace 'com.circlelens.app'
+    compileSdk 35
+    defaultConfig { applicationId 'com.circlelens.app'; minSdk 30; targetSdk 34; versionCode 3; versionName '0.2.1' }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasReleaseKey) { signingConfig signingConfigs.release }
+        }
+    }
 }
 dependencies { implementation 'androidx.core:core:1.13.1' }
