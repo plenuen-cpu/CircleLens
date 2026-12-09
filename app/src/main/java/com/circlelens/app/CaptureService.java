@@ -1117,76 +1117,53 @@ public class CaptureService extends AccessibilityService {
 
         /**
          * 자동 검색(auto_search) 경로: 손을 떼는 즉시 Lens로 보내고 선택 화면을 닫는다.
-         * 보내는 이미지는 잘라 확대한 조각이 아니라 화면 전체이며, 고른 영역만 밝고 바깥은 어둡다.
+         * 보내는 이미지는 화면 전체가 아니라 고른 영역(bounds)만 잘라낸 크롭이며,
+         * 선택 영역 바깥의 화면 내용은 이미지에 담기지 않는다. (화면에 보이는 오버레이는 그대로다.)
          */
         void autoSubmit() {
-            Bitmap full = dimmedFull();
-            if (full == null) { msg("영역을 다시 선택하세요"); return; }
-            try { share(full); }
-            finally { full.recycle(); close(); }
+            Bitmap cut = cropSelection();
+            if (cut == null) { msg("영역을 다시 선택하세요"); return; }
+            try { share(cut); }
+            finally { cut.recycle(); close(); }
         }
 
-        /** [검색] — 선택 영역만 밝게 남긴 화면 전체 이미지를 Google Lens로 보낸다. */
+        /** [검색] — 선택 영역만 잘라낸 이미지를 Google Lens로 보낸다. */
         void submit() {
-            Bitmap full = dimmedFull();
-            if (full == null) { msg("영역을 다시 선택하세요"); return; }
-            try { share(full); }
-            finally { full.recycle(); close(); }
+            Bitmap cut = cropSelection();
+            if (cut == null) { msg("영역을 다시 선택하세요"); return; }
+            try { share(cut); }
+            finally { cut.recycle(); close(); }
         }
 
         /**
-         * 스크린샷 전체 크기의 새 비트맵을 만들어, 선택 영역(path 또는 외접 사각형) 바깥만
-         * 반투명 검정(0x99000000)으로 덮는다. 잘라내기·확대는 하지 않는다.
+         * 현재 선택 영역(bounds 외접 사각형)만 스크린샷에서 잘라낸 새 비트맵을 만든다.
+         * 화면에 보이는 오버레이(선택 영역 밝게·바깥 어둡게)와는 무관하고, Lens로 넘길 이미지에만 쓴다.
+         * 반환한 비트맵은 호출한 쪽에서 반드시 recycle한다. 실패하면 null.
          */
-        Bitmap dimmedFull() {
+        Bitmap cropSelection() {
             if (screenshot == null || getWidth() == 0 || getHeight() == 0) return null;
             float scale = Math.min((float) getWidth() / screenshot.getWidth(), (float) getHeight() / screenshot.getHeight());
             if (scale <= 0) return null;
-            Path bp = new Path();
-            if (loop && !path.isEmpty()) {
-                Matrix m = new Matrix();
-                m.setScale(1f / scale, 1f / scale);
-                m.postTranslate(-sx / scale, -sy / scale);
-                bp.set(path);
-                bp.transform(m);
-            } else {
-                RectF r = new RectF(
-                        (bounds.left - sx) / scale, (bounds.top - sy) / scale,
-                        (bounds.right - sx) / scale, (bounds.bottom - sy) / scale);
-                if (!r.intersect(0, 0, screenshot.getWidth(), screenshot.getHeight())) return null;
-                if (r.width() < 2 || r.height() < 2) return null;
-                bp.addRoundRect(r, dp(12) / scale, dp(12) / scale, Path.Direction.CW);
-            }
-            Bitmap out;
-            try {
-                out = screenshot.copy(Bitmap.Config.ARGB_8888, true);
-            } catch (Exception e) {
-                return null;
-            }
-            if (out == null) return null;
-            Canvas c = new Canvas(out);
-            c.save();
-            c.clipOutPath(bp);
-            c.drawColor(0x99000000);
-            c.restore();
-            return out;
-        }
-
-        /** 현재 선택 영역을 crop 비트맵으로 만든다(수동 모드 OCR용). 실패하면 false. */
-        boolean makeCrop() {
-            if (screenshot == null || getWidth() == 0 || getHeight() == 0) return false;
-            float scale = Math.min((float) getWidth() / screenshot.getWidth(), (float) getHeight() / screenshot.getHeight());
             int l = Math.max(0, (int) Math.floor((bounds.left - sx) / scale));
             int t = Math.max(0, (int) Math.floor((bounds.top - sy) / scale));
             int r = Math.min(screenshot.getWidth(), (int) Math.ceil((bounds.right - sx) / scale));
             int b = Math.min(screenshot.getHeight(), (int) Math.ceil((bounds.bottom - sy) / scale));
-            if (r <= l || b <= t) return false;
-            recycleCrop();
+            if (r <= l || b <= t) return null;
             try {
-                crop = Bitmap.createBitmap(screenshot, l, t, r - l, b - t);
+                Bitmap out = Bitmap.createBitmap(screenshot, l, t, r - l, b - t);
+                // 선택 영역이 화면 전체와 같으면 createBitmap이 원본(screenshot)을 그대로 돌려줄 수 있다.
+                // 그 비트맵을 recycle하면 스크린샷 자체가 사라지므로 반드시 복사본을 쓴다.
+                if (out == screenshot) out = screenshot.copy(Bitmap.Config.ARGB_8888, false);
+                return out;
             } catch (Exception e) {
-                crop = null;
+                return null;
             }
+        }
+
+        /** 현재 선택 영역을 crop 비트맵으로 만든다(수동 모드 OCR용). 실패하면 false. */
+        boolean makeCrop() {
+            recycleCrop();
+            crop = cropSelection();
             return crop != null;
         }
 
